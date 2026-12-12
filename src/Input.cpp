@@ -363,6 +363,7 @@ namespace {
         // not silent - Hyprland's own move-and-follow (moveToWorkspace, silent = false), so the
         // carried window is focused on its face and still focused after landing (the silent move left it without focus)
         (void)::Config::Actions::moveToWorkspace(ws, false, w);
+        ws->ready(); // after the move, as Hyprland's own moveToWorkspace string action does (a no-op for an existing workspace)
         g_inCarryFollow = false;
     }
 
@@ -1346,8 +1347,10 @@ namespace {
         } else if (M) {
             // face n of this monitor = its workspace base + n (Omarchy's numbering: Alt+3 on the second
             // monitor = workspace 13, like Super+3 there)
-            if (const auto ws = wsOrCreate((int)Glue::wsOf(M->m_name, n)))
+            if (const auto ws = wsOrCreate((int)Glue::wsOf(M->m_name, n))) {
                 (void)::Config::Actions::changeWorkspace(ws);
+                ws->ready(); // after the switch, as Hyprland's own changeWorkspace string action does (a no-op for an existing workspace)
+            }
         }
     }
 
@@ -1425,7 +1428,7 @@ namespace {
         auto& st = Keybinds::mgr()->inputState();
         std::vector<std::pair<Keybinds::SResolvedKey, SP<IHID>>> gone;
         for (const auto& p : st.pressed())
-            if (p.key.code == k + 8 && !p.key.event)
+            if (p.key.code == k && !p.key.event)
                 gone.emplace_back(p.key, p.device.lock());
         for (const auto& [key, dev] : gone)
             st.release(key, dev);

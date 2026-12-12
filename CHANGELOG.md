@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+- Hyprland 0.57.2 fixes: a newly created workspace is made ready after the cube's face switch and carry follow, like Hyprland's own actions; the recorded key release matches the key code; windows that suggest no border are drawn without one on the cube.
+- `make hyprpm` replaces `spacecube.so` by rename instead of copying over it in place.
+- Omarchy listing description updated.
+
 ## 1.0.0
 First public release.
 - A desktop cube for Hyprland 0.57 and Omarchy 4.6: every workspace change turns the cube; Alt+drag, Alt+number

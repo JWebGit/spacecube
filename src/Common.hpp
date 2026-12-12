@@ -9,7 +9,7 @@
 
 namespace SpaceCube {
     inline HANDLE      PHANDLE = nullptr;       // Hyprland plugin handle, set in PLUGIN_INIT; every HyprlandAPI call needs it
-    inline const char* VERSION = "1.0.0";  // shown by hyprctl spacecube
+    inline const char* VERSION = "1.0.1";  // shown by hyprctl spacecube
 
     // Hyprland log lines tagged [spacecube]. log = DEBUG (tests, traces); logErr = ERR (load/hook failures).
     template <typename... A>

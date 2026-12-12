@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "id": "io.github.jwebgit.spacecube",
   "name": "SpaceCube",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Jakob Widmann",
   "license": "BSD-3-Clause",
   "homepage": "https://github.com/JWebGit/spacecube",
-  "description": "Desktop cube for workspace switches. Needs the SpaceCube Hyprland plugin (hyprpm), see README.",
+  "description": "3D desktop cube for Hyprland workspace switches. Install via hyprpm (see README).",
   "kinds": [
     "service"
   ],

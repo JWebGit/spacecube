@@ -1484,7 +1484,7 @@ void main() {
             std::vector<int>  orad;
             layers[g].outlines.clear();
             for (auto const& w : gw) {
-                const int border = w->presentation().borderSize();
+                const int border = w->backend().traits().suggestsNoBorder ? 0 : w->presentation().borderSize();
                 // the reserved extents already hold the border (and title bars): no extra expand
                 CBox outline = windowBody(w, Desktop::View::RESERVED_EXTENTS);
                 outline.translate(-M->m_position).scale(scale).round();

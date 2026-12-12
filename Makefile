@@ -29,7 +29,9 @@ hyprpm:
 	$(MAKE) clean-obj
 	rm -f build/spacecube-hyprpm.so
 	$(MAKE) N=hyprpm all
-	cp build/spacecube-hyprpm.so spacecube.so
+	# never cp over spacecube.so in place: it may be loaded by the running Hyprland (SIGBUS). Write a new file and rename it.
+	cp build/spacecube-hyprpm.so spacecube.so.tmp
+	mv -f spacecube.so.tmp spacecube.so
 
 clean-obj:
 	rm -rf build/obj
