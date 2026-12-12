@@ -1,0 +1,15 @@
+[repository]
+name = "spacecube"
+authors = ["Jakob Widmann"]
+commit_pins = [
+    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "3fbaee1c14de41d551f24a11307bf2eb01b45317"], # Hyprland 0.57.2 -> SpaceCube 1.0.0
+]
+
+[spacecube]
+version = "1.0.0"
+description = "SpaceCube: a desktop-cube workspace switcher for Hyprland 0.57 (Alt+drag, Alt+number, Alt+wheel, live faces)"
+authors = ["Jakob Widmann"]
+output = "spacecube.so"
+build = [
+    "make hyprpm",
+]

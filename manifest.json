@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.jwebgit.spacecube",
+  "name": "SpaceCube",
+  "version": "1.0.0",
+  "author": "Jakob Widmann",
+  "license": "BSD-3-Clause",
+  "homepage": "https://github.com/JWebGit/spacecube",
+  "description": "Desktop cube for workspace switches. Needs the SpaceCube Hyprland plugin (hyprpm), see README.",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}
