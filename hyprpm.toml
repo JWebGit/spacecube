@@ -2,7 +2,7 @@
 name = "spacecube"
 authors = ["Jakob Widmann"]
 commit_pins = [
-    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "046524923ac4e8e0b3c0a5fd31b7aca95c7d2e15"], # Hyprland 0.57.2 -> SpaceCube 1.0.1
+    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "31cb43f4d0673a0b83455a025f3efe53cd146420"], # Hyprland 0.57.2 -> SpaceCube 1.0.2
 ]
 
 [spacecube]
