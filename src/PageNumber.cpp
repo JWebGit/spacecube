@@ -415,7 +415,7 @@ namespace SpaceCube::PageNumber {
         readThemeColor();
     }
     void exit() { // drop the GL program; Render.cpp rebinds its own VAO after the page number anyway
-        if (g_prog) {
+        if (g_prog && ::Render::GL::g_pHyprOpenGL) {
             ::Render::GL::g_pHyprOpenGL->makeEGLCurrent();
             glDeleteProgram(g_prog);
             glDeleteVertexArrays(1, &g_vao);

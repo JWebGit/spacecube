@@ -3,6 +3,7 @@
 #include <hyprland/src/desktop/DesktopTypes.hpp>
 #include <string>
 namespace SpaceCube::Draw {
+    bool        openGL(); // Hyprland draws with its OpenGL renderer (the cube's drawing needs it)
     bool        init(); // hooks + listeners; false if a hook failed
     void        exit(); // frees GL objects and framebuffers
     void        forgetMonitor(PHLMONITOR m); // a monitor went away: free its face cache

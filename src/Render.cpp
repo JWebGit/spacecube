@@ -1488,7 +1488,11 @@ void main() {
                 // the reserved extents already hold the border (and title bars): no extra expand
                 CBox outline = windowBody(w, Desktop::View::RESERVED_EXTENTS);
                 outline.translate(-M->m_position).scale(scale).round();
-                const int rad = (int)std::round((w->presentation().rounding() + border) * scale);
+                // WHY 0 for square corners: Hyprland's border shader draws square border corners when rounding is 0,
+                // whatever the border size, so rounding + border gave a sharp window a curved notch on the cube
+                // (Omarchy's default look: rounding = 0, border_size = 2). Rounded windows keep rounding + border.
+                const float rnd = w->presentation().rounding();
+                const int   rad = rnd > 0 ? (int)std::round((rnd + border) * scale) : 0;
                 obox.push_back(outline);
                 orad.push_back(rad);
                 if (outline.w >= 1 && outline.h >= 1)
@@ -1823,7 +1827,8 @@ void main() {
         };
         // WHY no cube work at rest: Hyprland draws the frame itself (hkAll passes through) and the faces would
         // cost 2.9 ms per frame unseen.
-        if (!c || !c->visible())
+        // a monitor without a size yet (mode switch, a new output): no ring for it (its aspect would divide by 0)
+        if (!c || !c->visible() || !::Render::GL::g_pHyprOpenGL || M->m_transformedSize.x < 1 || M->m_transformedSize.y < 1)
             return off();
         g_selfDamage++; // the faces and the backdrop are drawn with Hyprland's own code: its damage calls are ours
 
@@ -1900,7 +1905,7 @@ void main() {
     void hkAll(RENDERER* self, ::Render::CRenderContext& ctx, PHLMONITOR M, PHLWORKSPACE W, const Time::steady_tp& now, ::Render::eSceneMode mode, const Vector2D& translate,
                const float& scale) {
         auto* c = (!g_inFace && M && !ctx.m_renderingSnapshot && mode == ::Render::eSceneMode::MONITOR) ? cubeFor(M, false) : nullptr;
-        if (!c || !c->visible() || W != M->m_activeWorkspace || translate != Vector2D{} || scale != 1.f) {
+        if (!c || !c->visible() || W != M->m_activeWorkspace || translate != Vector2D{} || scale != 1.f || M->m_transformedSize.x < 1 || M->m_transformedSize.y < 1) {
             // WHY no session-lock check: the lock screen is drawn by Hyprland after this pass and covers the cube
             // hiding under a lock is an add-on's choice
             ((FAll)g_hkAll->m_original)(self, ctx, M, W, now, mode, translate, scale);
@@ -2083,8 +2088,15 @@ namespace {
 }
 
 namespace SpaceCube::Draw {
+    // WHY: the cube draws with OpenGL (GLES calls on Hyprland's g_pHyprOpenGL). Hyprland 0.57 can also run a Vulkan
+    // renderer, where g_pHyprOpenGL is null: there the plugin stays inert and says why instead of crashing on the first frame.
+    bool openGL() {
+        return g_pHyprRenderer && g_pHyprRenderer->type() == ::Render::IHyprRenderer::RT_GL && ::Render::GL::g_pHyprOpenGL;
+    }
     // Hook the renderer (main pass + damage) and the pre-render listener. False if a required hook is missing.
     bool init() {
+        if (!openGL())
+            return false;
         g_hkAll = SpaceCube::hookMangled("renderAllClientsForWorkspace",
                               "_ZN6Render13IHyprRenderer28renderAllClientsForWorkspaceERNS_14CRenderContextEN9Hyprutils6Memory14CSharedPointerIN7Monitor8CMonitorEEENS5_IN9Workspace12CHLWorkspaceEEERKNSt6chrono10time_"
                               "pointINSC_3_V212steady_clockENSC_8durationIlSt5ratioILl1ELl1000000000EEEEEENS_10eSceneModeERKNS3_4Math8Vector2DERKf",
@@ -2159,6 +2171,8 @@ namespace SpaceCube::Draw {
         g_facesMon.reset();
         g_lCfgGen.reset();
         g_watch.clear();
+        g_woken.clear();
+        g_callerKind.clear();
         // Drop only our ring element. Its vtable lives in this .so, so it must not sit in the last
         // frame's pass after we unmap (the next beginRender would clear the whole pass anyway).
         // clear() also destroys every other leftover element, including CSurfacePassElement which
@@ -2192,6 +2206,7 @@ namespace SpaceCube::Draw {
     }
 
     void forgetMonitor(PHLMONITOR m) { // monitor unplugged or unload: drop that monitor's face cache and blur FB
+        g_woken.erase(m.get()); // a new monitor at the same address must not count as already woken
         auto it = g_faces.find(m.get());
         if (it == g_faces.end())
             return;

@@ -25,6 +25,21 @@ using namespace ::Config::Values;
 using SOptions = SpaceCube::Opts::SOptions;
 
 namespace {
+    // WHY one keymap per option read: every key name of face_keys and pass_keys that is not in the name table is
+    // looked up on the same keymap (evdevOfXkbName); it was compiled again for each name. Now it is made on the first
+    // name that needs it and dropped at the end of read() (a borrowed keyboard keymap is only used within that read).
+    struct SNameKeymap {
+        bool         made = false, own = false;
+        xkb_context* ctx  = nullptr;
+        xkb_keymap*  km   = nullptr;
+    } g_nameKm;
+    void dropNameKeymap() {
+        if (g_nameKm.km && g_nameKm.own)
+            xkb_keymap_unref(g_nameKm.km);
+        if (g_nameKm.ctx)
+            xkb_context_unref(g_nameKm.ctx);
+        g_nameKm = {};
+    }
     SOptions                                     g_opts;
     std::vector<std::function<void(SOptions&)>> g_readers;
     // the live raw values of the options, as one string; get() parses again only when it changed
@@ -144,6 +159,7 @@ namespace SpaceCube::Opts {
         g_opts = o; // WHY assign into the same object: the engines keep a reference to g_opts.motion
         applyFaceKeys(keys.empty() ? std::string{DEFAULT_FACE_KEYS} : keys);
         applyPassKeys(g_opts.pass_keys);
+        dropNameKeymap();
     }
 
     const SOptions& get() {
@@ -199,42 +215,46 @@ namespace SpaceCube::Opts {
                 sym = xkb_keysym_from_name(name.c_str(), XKB_KEYSYM_CASE_INSENSITIVE);
             if (sym == XKB_KEY_NoSymbol)
                 return 0;
-            xkb_keymap*  km  = nullptr;
-            xkb_context* ctx = nullptr;
-            // Exactly like Hyprland's binds: Hyprland matches a bind's key name
-            // against the keysym of the FIRST layout of input:kb_layout (+ rules, model, variant, options), unshifted, from a
-            // keymap built from the config (KeybindManager.cpp:289-333 updateXKBTranslationState, :369 the event's keysym; Omarchy
-            // default/hypr/input.lua:20-22 says the same), not the active layout. The same keymap here, layout 0, level 0.
-            // With kb_file set (Hyprland reads that file) the seat keyboard's keymap below is used.
-            {
-                static auto PFILE = CConfigValue<std::string>("input:kb_file");
-                static auto PRULES = CConfigValue<std::string>("input:kb_rules"), PMODEL = CConfigValue<std::string>("input:kb_model");
-                static auto PLAYOUT = CConfigValue<std::string>("input:kb_layout"), PVARIANT = CConfigValue<std::string>("input:kb_variant");
-                static auto POPTIONS = CConfigValue<std::string>("input:kb_options");
-                auto        v        = [](const std::string& s) { return s == STRVAL_EMPTY ? std::string{} : s; };
-                if (v(*PFILE).empty()) {
-                    const std::string r = v(*PRULES), m = v(*PMODEL), l = v(*PLAYOUT), va = v(*PVARIANT), o = v(*POPTIONS);
-                    xkb_rule_names    names = {.rules = r.c_str(), .model = m.c_str(), .layout = l.c_str(), .variant = va.c_str(), .options = o.c_str()};
-                    ctx                     = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-                    km                      = ctx ? xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : nullptr;
-                }
-            }
-            bool ownKm = km != nullptr;
-            if (!km && g_pSeatManager)
-                if (const auto kb = g_pSeatManager->m_keyboard.lock())
-                    km = kb->m_xkbKeymap;
-            if (!km && g_pInputManager)
-                for (auto const& kb : g_pInputManager->m_keyboards)
-                    if (kb && kb->m_xkbKeymap) {
-                        km = kb->m_xkbKeymap;
-                        break;
+            if (!g_nameKm.made) {
+                xkb_keymap*  km  = nullptr;
+                xkb_context* ctx = nullptr;
+                // Exactly like Hyprland's binds: Hyprland matches a bind's key name
+                // against the keysym of the FIRST layout of input:kb_layout (+ rules, model, variant, options), unshifted, from a
+                // keymap built from the config (KeybindManager.cpp:289-333 updateXKBTranslationState, :369 the event's keysym; Omarchy
+                // default/hypr/input.lua:20-22 says the same), not the active layout. The same keymap here, layout 0, level 0.
+                // With kb_file set (Hyprland reads that file) the seat keyboard's keymap below is used.
+                {
+                    static auto PFILE = CConfigValue<std::string>("input:kb_file");
+                    static auto PRULES = CConfigValue<std::string>("input:kb_rules"), PMODEL = CConfigValue<std::string>("input:kb_model");
+                    static auto PLAYOUT = CConfigValue<std::string>("input:kb_layout"), PVARIANT = CConfigValue<std::string>("input:kb_variant");
+                    static auto POPTIONS = CConfigValue<std::string>("input:kb_options");
+                    auto        v        = [](const std::string& s) { return s == STRVAL_EMPTY ? std::string{} : s; };
+                    if (v(*PFILE).empty()) {
+                        const std::string r = v(*PRULES), m = v(*PMODEL), l = v(*PLAYOUT), va = v(*PVARIANT), o = v(*POPTIONS);
+                        xkb_rule_names    names = {.rules = r.c_str(), .model = m.c_str(), .layout = l.c_str(), .variant = va.c_str(), .options = o.c_str()};
+                        ctx                     = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+                        km                      = ctx ? xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : nullptr;
                     }
-            if (!km) {
-                if (!ctx)
-                    ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-                km    = ctx ? xkb_keymap_new_from_names(ctx, nullptr, XKB_KEYMAP_COMPILE_NO_FLAGS) : nullptr;
-                ownKm = km != nullptr;
+                }
+                bool ownKm = km != nullptr;
+                if (!km && g_pSeatManager)
+                    if (const auto kb = g_pSeatManager->m_keyboard.lock())
+                        km = kb->m_xkbKeymap;
+                if (!km && g_pInputManager)
+                    for (auto const& kb : g_pInputManager->m_keyboards)
+                        if (kb && kb->m_xkbKeymap) {
+                            km = kb->m_xkbKeymap;
+                            break;
+                        }
+                if (!km) {
+                    if (!ctx)
+                        ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+                    km    = ctx ? xkb_keymap_new_from_names(ctx, nullptr, XKB_KEYMAP_COMPILE_NO_FLAGS) : nullptr;
+                    ownKm = km != nullptr;
+                }
+                g_nameKm = {.made = true, .own = ownKm, .ctx = ctx, .km = km};
             }
+            xkb_keymap* const km = g_nameKm.km;
             uint32_t found = 0;
             if (km) {
                 const xkb_keysym_t want = xkb_keysym_to_lower(sym);
@@ -245,11 +265,6 @@ namespace SpaceCube::Opts {
                         if (xkb_keysym_to_lower(syms[i]) == want && kc >= 8)
                             found = kc - 8;
                 }
-            }
-            if (ctx) { // our own keymap (config or xkb default); a keyboard's keymap is only borrowed
-                if (km && ownKm)
-                    xkb_keymap_unref(km);
-                xkb_context_unref(ctx);
             }
             return found;
         }

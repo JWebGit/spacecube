@@ -348,7 +348,12 @@ namespace {
             return;
         if (w->m_workspace && (int)Hypr::wsNum(w->m_workspace) == id)
             return;
-        if (!Desktop::focusState()->monitor())
+        const auto fm = Desktop::focusState()->monitor();
+        if (!fm)
+            return;
+        // a workspace that does not exist yet would be made on the focused screen; if that is not the carry's screen
+        // (the focus jumped mid-carry) the move below is refused anyway, so it is not made at all (it would stay unready)
+        if (!g_carryMon.empty() && fm->m_name != g_carryMon && !Hypr::wsFind(id))
             return;
         const auto ws = wsOrCreate(id);
         if (!ws)
@@ -416,17 +421,42 @@ namespace {
     // so AltGr+7 ("{") is typed and never enters the cube. A scratch xkb state on the keyboard's keymap with only this
     // key down. WHY not the keyboard's live state: Hyprland emits the key event before it updates that state
     // (Keyboard.cpp), and the key may be held on another keyboard. No keymap: the key-code table (modBit).
+    // WHY one scratch state per keyboard, kept: every key, button and wheel event asks this for up to 8 modifier keys, and a
+    // fresh xkb_state each time was a heap allocation per key and keyboard. The kept state holds a reference to its keymap,
+    // so that keymap's address cannot be reused while kept: a new keymap (config reload, layout change) is a different
+    // pointer and the state is made again. A gone keyboard's state is freed on the next call, all of them on unload.
+    // Each use sets every modifier and the layout first and lets the key go after, so the answer is the fresh state's.
+    struct SKbScratch {
+        WP<IKeyboard> kb;
+        xkb_state*    st = nullptr;
+    };
+    std::vector<SKbScratch> g_kbScratch;
+    xkb_state*              scratchFor(const SP<IKeyboard>& kb) {
+        std::erase_if(g_kbScratch, [&](const SKbScratch& e) {
+            const auto k    = e.kb.lock();
+            const bool drop = !k || (k == kb && xkb_state_get_keymap(e.st) != kb->m_xkbKeymap);
+            if (drop)
+                xkb_state_unref(e.st);
+            return drop;
+        });
+        for (auto const& e : g_kbScratch)
+            if (e.kb.lock() == kb)
+                return e.st;
+        xkb_state* st = xkb_state_new(kb->m_xkbKeymap);
+        if (st)
+            g_kbScratch.push_back({kb, st});
+        return st;
+    }
     uint32_t kbKeyMods(const SP<IKeyboard>& kb, uint32_t evdev) {
         if (!kb || !kb->m_xkbKeymap)
             return modBit(evdev);
-        xkb_state* st = xkb_state_new(kb->m_xkbKeymap);
+        xkb_state* st = scratchFor(kb);
         if (!st)
             return modBit(evdev);
-        if (kb->m_xkbState)
-            xkb_state_update_mask(st, 0, 0, 0, 0, 0, xkb_state_serialize_layout(kb->m_xkbState, XKB_STATE_LAYOUT_EFFECTIVE));
+        xkb_state_update_mask(st, 0, 0, 0, 0, 0, kb->m_xkbState ? xkb_state_serialize_layout(kb->m_xkbState, XKB_STATE_LAYOUT_EFFECTIVE) : 0);
         xkb_state_update_key(st, evdev + 8, XKB_KEY_DOWN);
         const xkb_mod_mask_t mm = xkb_state_serialize_mods(st, XKB_STATE_MODS_DEPRESSED);
-        xkb_state_unref(st);
+        xkb_state_update_key(st, evdev + 8, XKB_KEY_UP);
         uint32_t m = 0;
         for (size_t i = 0; i < kb->m_modIndexes.size(); ++i)
             if (kb->m_modIndexes[i] != XKB_MOD_INVALID && (mm & (1u << kb->m_modIndexes[i])))
@@ -1453,7 +1483,20 @@ namespace {
             g_givenBack.insert(a); // its release goes to the seat too (onKey)
             // Hyprland 0.57 keeps held keys in Keybinds::CInputState (keybinds/InputState.hpp), keyed by the resolved key and
             // the keyboard, as onKeyEvent records a press (keybinds/Manager.cpp): its release then finds this record.
-            const auto kb = g_pSeatManager->m_keyboard.lock();
+            // the keyboard that holds the key: Hyprland releases a record only for the same device (CInputState), and the seat
+            // keyboard is updated after the key event, so with two keyboards it can be the other one. None holds it: the seat
+            // keyboard. No keyboard at all: no record (one without a device is never released).
+            SP<IKeyboard> kb;
+            if (g_pInputManager)
+                for (auto const& k : g_pInputManager->m_keyboards)
+                    if (k && k->getPressed(a)) {
+                        kb = k;
+                        break;
+                    }
+            if (!kb)
+                kb = g_pSeatManager->m_keyboard.lock();
+            if (!kb)
+                continue;
             Keybinds::mgr()->inputState().press({.key = {.sym = sym, .code = a + 8, .modifier = ::Input::eKeyboardModifiers(modBit(a))}, .modifiersAtPress = ::Input::ModifierMask(kbMods()), .forwarded = true, .actionCode = a + 8, .device = kb});
         }
     }
@@ -1892,7 +1935,7 @@ namespace {
         // not tested in a nested session.
         dropPending(); // the cube's wheel; the press belonged to the cube
         info.cancelled = true; // the cube's scroll (also a zero / stop event and the weaker axis of a frame)
-        if (v == 0)
+        if (v == 0 || !std::isfinite(v)) // a broken device's NaN / inf would poison the notch sum (no step limit: one notch = one face)
             return;
         if (g_scroll.pending && g_scroll.timeMs != e.timeMs)
             flushScroll(); // a new frame: the previous one is complete
@@ -2063,6 +2106,9 @@ namespace SpaceCube::Input {
         g_abs.reset();
         g_lKbFocus.reset();
         g_lKbs.clear(); // keyboard destroy listeners
+        for (auto& e : g_kbScratch) // the kept xkb scratch states (kbKeyMods)
+            xkb_state_unref(e.st);
+        g_kbScratch.clear();
         g_ptrHolds.clear(); // mouse destroy listeners (which mouse holds a button)
         unhookAll();
         // a held-back pointer focus is applied now, not dropped with the idle work (focus waited for a move)

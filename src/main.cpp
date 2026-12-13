@@ -4,6 +4,7 @@
 #include "Glue.hpp"
 #include "Input.hpp"
 #include "PageNumber.hpp"
+#include "Render.hpp"
 #include "Status.hpp"
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/version.h>
@@ -52,7 +53,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     // every hook or none. The drawing hooks first, then the eleven input hooks (Input.cpp HOOKS); if any is missing the plugin
     // stays inert (no cube; Alt+number / Alt+wheel do nothing: those binds are removed), says why in `hyprctl spacecube` and in a notification.
     std::string why;
-    if (!Status::init())
+    if (!Draw::openGL())
+        why = "Hyprland is not using its OpenGL renderer";
+    else if (!Status::init())
         why = "a rendering hook is missing";
     else if (!SpaceCube::Input::init()) {
         why = "an input hook is missing";

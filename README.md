@@ -12,7 +12,7 @@ The behaviour in detail is in [docs/BEHAVIOUR.md](docs/BEHAVIOUR.md).
 
 ![SpaceCube demo: workspace changes turn the cube, then an Alt+drag spins it with a slight tilt while the video keeps playing on its face](docs/demo.webp)
 
-Version `1.0.1`.
+Version `1.0.2`.
 
 ## In short
 - Any workspace change, whatever caused it (a bind, a script, `hyprctl`, a program), opens the cube and
@@ -47,7 +47,7 @@ omarchy pkg add hyprpm
 
 **2. Build dependencies.** hyprpm clones and builds the plugin on your machine, which needs `git`, `cmake`, `cpio`,
 `pkg-config`, `make`, `gcc` and `g++` (a C++23 compiler), plus the `hyprland` package with its headers
-(`pkg-config hyprland` must work). The plugin itself links against `pixman`, `libdrm`, `pango`/`cairo`, `libinput`,
+(`pkg-config hyprland` must work). The plugin itself is built against the headers of `pixman`, `libdrm`, `pango`/`cairo`, `libinput`,
 `libudev`, `wayland`, `libxkbcommon`, the GLES library of Mesa and the Lua headers, which the `hyprland` package
 already pulls in on Omarchy. hyprpm may ask for your password.
 
@@ -109,7 +109,7 @@ to your new Hyprland version yet, the build fails and the cube stays off; stay o
 
 | Hyprland | SpaceCube |
 |---|---|
-| 0.57.2 | tag `v1.0.1` (commit pinned in `hyprpm.toml` at release) |
+| 0.57.2 | tag `v1.0.2` (commit pinned in `hyprpm.toml` at release) |
 
 ## Update
 
