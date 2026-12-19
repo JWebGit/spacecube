@@ -109,11 +109,11 @@ namespace {
     };
     struct SFaces {
         std::map<int64_t, std::vector<SLayer>>        layers;   // per workspace id, bottom to top
-        SP<::Render::IFramebuffer>                    glass, matte, comp; // scratch for the window layers
         SP<::Render::IFramebuffer>                    backdrop; // the wallpaper (blur source)
+        SP<::Render::ITexture>                        stencilTex; // shared per-monitor stencil for offscreen FBs (blur ignore_alpha)
+        Vector2D                                      stencilSize{};
         bool                                          backdropValid = false;
         uint64_t                                      wallSig = 0; // wallpaper_live: what the backdrop was drawn from
-        uint64_t                                      wallGen = 0; // bumped on every backdrop redraw (cached faces' glass)
         GLuint                                        blurTex[2] = {0, 0}, blurFbo[2] = {0, 0};
         int                                           blurW = 0, blurH = 0;
         bool                                          blurFP16 = false; // blurTex are half float (the monitor renders in fp16)
@@ -385,7 +385,7 @@ namespace {
         return false;
     }
 
-    // what a cached face stays valid for: the monitor size, the frame setup (backdrop, config generation, mips)
+    // what a cached face stays valid for: the monitor size, the frame setup (config generation, mips)
     // and which windows (and closing ones) are on it
     uint64_t faceKey(PHLMONITOR M, PHLWORKSPACE W, uint64_t extra) {
         SHash h;
@@ -570,23 +570,6 @@ void main() {
     frag = acc / ws;
 }
 )";
-    // a window layer: inside the outline matte, where the windows alone drew anything, the windows drawn
-    // over the wallpaper (glass) replace them; elsewhere (nothing drawn, shadows) the windows alone stay
-    const char* CFS = R"(#version 300 es
-precision highp float;
-in vec2 vUV;
-uniform sampler2D snapT;
-uniform sampler2D glassT;
-uniform sampler2D matteT;
-out vec4 frag;
-void main() {
-    vec4 s = texture(snapT, vUV);
-    float m = texture(matteT, vUV).a * clamp(s.a * 4.0, 0.0, 1.0);
-    frag = mix(s, texture(glassT, vUV), m);
-}
-)";
-    GLuint g_cprog = 0;
-    GLint  g_cSnap = -1, g_cGlass = -1, g_cMatte = -1, g_cPos = -1, g_cUV = -1;
     GLuint g_bprog = 0;
     GLint  g_bTex = -1, g_bDir = -1, g_bSigma = -1, g_bPos = -1, g_bUV = -1;
     GLint  g_locColor = -1, g_locSolid = -1, g_locAA = -1, g_locNWin = -1, g_locWRect = -1, g_locWRound = -1, g_locXf = -1;
@@ -643,9 +626,8 @@ void main() {
             return false;
         g_prog = link(RVS, FS);
         g_bprog = link(VS, BFS);
-        g_cprog = link(VS, CFS);
-        if (!g_prog || !g_bprog || !g_cprog) {
-            for (GLuint* p : {&g_prog, &g_bprog, &g_cprog})
+        if (!g_prog || !g_bprog) {
+            for (GLuint* p : {&g_prog, &g_bprog})
                 if (*p)
                     glDeleteProgram(*p), *p = 0;
             g_progFailed = true;
@@ -659,11 +641,6 @@ void main() {
         g_locWRect  = glGetUniformLocation(g_prog, "wRect");
         g_locWRound = glGetUniformLocation(g_prog, "wRound");
         g_locXf     = glGetUniformLocation(g_prog, "xf");
-        g_cSnap    = glGetUniformLocation(g_cprog, "snapT");
-        g_cGlass   = glGetUniformLocation(g_cprog, "glassT");
-        g_cMatte   = glGetUniformLocation(g_cprog, "matteT");
-        g_cPos     = glGetAttribLocation(g_cprog, "aPos");
-        g_cUV      = glGetAttribLocation(g_cprog, "aUV");
         g_bTex     = glGetUniformLocation(g_bprog, "tex");
         g_bDir     = glGetUniformLocation(g_bprog, "dir");
         g_bSigma   = glGetUniformLocation(g_bprog, "sigma");
@@ -1190,18 +1167,44 @@ void main() {
 
     // ---------------------------------------------------------------- offscreen faces
     Vector2D uprightPx(PHLMONITOR M);
-    SP<::Render::IFramebuffer> ensureFB(SP<::Render::IFramebuffer>& fb, PHLMONITOR M, const char* name) {
+    SP<::Render::IFramebuffer> ensureFB(SP<::Render::IFramebuffer>& fb, PHLMONITOR M, SFaces& f, const char* name) {
         if (!fb)
             fb = g_pHyprRenderer->createFB(name);
         const Vector2D px = uprightPx(M);
+        // SpaceCube-owned stencil per monitor so Hyprland's blur + ignore_alpha masks to non-transparent pixels
+        // (without a stencil attachment, GL_STENCIL_TEST passes for the whole layer bounding box).
+        if (!f.stencilTex || f.stencilSize != px) {
+            f.stencilTex  = g_pHyprRenderer->createStencilTexture((int)px.x, (int)px.y);
+            f.stencilSize = f.stencilTex ? px : Vector2D{};
+        }
         // Hyprland's own snapshot format (Renderer.cpp snapshotFormat): fp16 when the monitor renders in fp16 (HDR, 10 bit
         // with render:use_fp16 auto), else 8 bit as before. WHY: the work buffer's image description is taken over below;
         // an 8 bit buffer with an HDR / linear description banded and clipped the faces and the wallpaper.
-        const DRMFormat fmt = M->useFP16() ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
-        if (!fb->isAllocated() || fb->m_size != px || fb->m_drmFormat != fmt)
+        const DRMFormat fmt           = M->useFP16() ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
+        const bool      stencilChange = f.stencilTex && fb->getStencilTex() != f.stencilTex;
+        if (!fb->isAllocated() || fb->m_size != px || fb->m_drmFormat != fmt || stencilChange) {
+            if (fb->isAllocated())
+                fb->release(); // addStencil requires an unallocated FB
+            if (f.stencilTex)
+                fb->addStencil(f.stencilTex);
             fb->alloc(px.x, px.y, fmt);
+        }
         fb->setImageDescription(M->workBufferImageDescription());
         return fb;
+    }
+
+    // Clear the bound FB's stencil attachment to 0 with full write mask (shared per-monitor stencilTex must not carry
+    // stale bits between passes, and Hyprland's blur+ignore_alpha pass can leave glStencilMask(0x00) behind).
+    void clearStencil(const SP<::Render::IFramebuffer>& fb) {
+        if (!fb || !fb->getStencilTex())
+            return;
+        const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
+        glDisable(GL_SCISSOR_TEST);
+        glStencilMask(0xFF);
+        glClearStencil(0);
+        glClear(GL_STENCIL_BUFFER_BIT);
+        if (sc)
+            glEnable(GL_SCISSOR_TEST);
     }
 
     // The turn from the upright screen to the buffer the ring is drawn into, as a column-major mat2 for the ring
@@ -1300,69 +1303,10 @@ void main() {
         return tiled;
     }
 
-    // out = mix(snap, glass, matte.a x coverage(snap.a)) into `out` (plain GL, state restored). The coverage
-    // gate keeps the matte from pasting glass (bare wallpaper) where no window or decoration drew: an
-    // outline rectangle never matches every decoration's real shape (title bar insets, rounding, AA).
-    bool composeLayer(PHLMONITOR M, const SP<::Render::IFramebuffer>& snap, const SP<::Render::IFramebuffer>& glass, const SP<::Render::IFramebuffer>& matte,
-                      const SP<::Render::IFramebuffer>& out) {
-        if (!ensureProgram() || !snap->getTexture() || !glass->getTexture() || !matte->getTexture() || !out->getTexture())
-            return false;
-        GLint fbo, prog, vao, abuf, tex[3], atex, vp[4];
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
-        glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
-        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
-        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &abuf);
-        glGetIntegerv(GL_ACTIVE_TEXTURE, &atex);
-        glGetIntegerv(GL_VIEWPORT, vp);
-        const GLboolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST), stencil = glIsEnabled(GL_STENCIL_TEST);
-        out->bind();
-        glDisable(GL_BLEND);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_STENCIL_TEST);
-        glViewport(0, 0, uprightPx(M).x, uprightPx(M).y);
-        glUseProgram(g_cprog);
-        const GLuint ids[3] = {snap->getTexture()->m_texID, glass->getTexture()->m_texID, matte->getTexture()->m_texID};
-        const GLint  locs[3] = {g_cSnap, g_cGlass, g_cMatte};
-        for (int i = 0; i < 3; ++i) {
-            glActiveTexture(GL_TEXTURE0 + i);
-            glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex[i]);
-            glBindTexture(GL_TEXTURE_2D, ids[i]);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glUniform1i(locs[i], i);
-        }
-        glBindVertexArray(g_vao);
-        glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
-        const float q[24] = {-1, -1, 0, 1, 0, 0, -1, 1, 0, 1, 0, 1, 1, -1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1};
-        glBufferData(GL_ARRAY_BUFFER, sizeof(q), q, GL_STREAM_DRAW);
-        glEnableVertexAttribArray(g_cPos);
-        glEnableVertexAttribArray(g_cUV);
-        glVertexAttribPointer(g_cPos, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
-        glVertexAttribPointer(g_cUV, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(4 * sizeof(float)));
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        glDisableVertexAttribArray(g_cPos);
-        glDisableVertexAttribArray(g_cUV);
-        for (int i = 2; i >= 0; --i) {
-            glActiveTexture(GL_TEXTURE0 + i);
-            glBindTexture(GL_TEXTURE_2D, tex[i]);
-        }
-        glActiveTexture(atex);
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        glBindBuffer(GL_ARRAY_BUFFER, abuf);
-        glBindVertexArray(vao);
-        glUseProgram(prog);
-        glViewport(vp[0], vp[1], vp[2], vp[3]);
-        blend ? glEnable(GL_BLEND) : glDisable(GL_BLEND);
-        scissor ? glEnable(GL_SCISSOR_TEST) : glDisable(GL_SCISSOR_TEST);
-        stencil ? glEnable(GL_STENCIL_TEST) : glDisable(GL_STENCIL_TEST);
-        return true;
-    }
-
-    // render workspace `id`'s windows as monitor M would show them into one layer per lift level. Each layer:
-    // the windows alone on a transparent buffer (shadows), with the part inside their rounded outlines
-    // (borders and title bars included) replaced by the same windows drawn over the wallpaper, so
-    // translucent windows and blurred bars show what the desktop shows behind them.
-    // returns false when a pass could not be made (beginFullFakeRender / compose failed): the caller then
+    // render workspace id's windows as monitor M would show them into one layer per lift level. Each layer
+    // holds the windows alone on a transparent buffer with their own Hyprland opacity, so translucent windows
+    // blend cleanly over the 3D cube faces behind them.
+    // returns false when a pass could not be made (beginFullFakeRender failed): the caller then
     // does not remember the face as up to date, so it is drawn again next frame instead of staying stale.
     bool renderFace(PHLMONITOR M, int64_t id, SFaces& f, const Time::steady_tp& now) {
         auto& layers = f.layers[id];
@@ -1373,7 +1317,6 @@ void main() {
         }
         bool ok = true;
         CRegion    fake{0, 0, INT16_MAX, INT16_MAX};
-        const CBox monbox = {0.0, 0.0, M->m_transformedSize.x, M->m_transformedSize.y}; // upright, see bufferBox
         // temporarily make W the visible workspace of M (restored below)
         const auto OLDACTIVE = M->m_activeWorkspace;
         const bool oldVisOld = OLDACTIVE ? OLDACTIVE->visible() : false, oldVisW = W->visible();
@@ -1422,7 +1365,7 @@ void main() {
         // while the face renders marks that face for the next frame (noteChange, g_capWs), so it keeps playing on a
         // held-still cube. Emitted as a snapshot outside any pass, an effect plugin would show the final window at
         // once (no effect) and anything added would go nowhere. PRE goes into the lowest layer's pass, POST into
-        // one pass over the top layer after it is composed (the glass compose would cut it out inside windows). A
+        // one pass over the top layer after the windows are drawn. A
         // face with no window (its last one just minimized or closing) gets a layer only if something was drawn.
         // Plugins see M->m_activeWorkspace = this face's workspace, as for the real one.
         auto emitWinStage = [M](eRenderStage st) {
@@ -1471,7 +1414,6 @@ void main() {
                 g_pHyprRenderer->renderFadeouts(CTX(), M, Desktop::FADEOUT_PLANE_WINDOW_OVER_FULLSCREEN, W);
             }
         };
-        const SP<::Render::ITexture> bg = f.backdrop && f.backdropValid ? f.backdrop->getTexture() : nullptr;
         for (size_t g = 0; g < keys.size(); ++g) {
             std::vector<PHLWINDOW> gw;
             for (size_t i = 0; i < wins.size(); ++i)
@@ -1479,9 +1421,7 @@ void main() {
                     gw.push_back(wins[i]);
             layers[g].frac = keys[g];
             const float scale = M->m_scale;
-            // the windows' rounded outlines (border and title bars included): the matte below and edge_aa
-            std::vector<CBox> obox;
-            std::vector<int>  orad;
+            // the windows' rounded outlines (border and title bars included) for edge_aa
             layers[g].outlines.clear();
             for (auto const& w : gw) {
                 const int border = w->backend().traits().suggestsNoBorder ? 0 : w->presentation().borderSize();
@@ -1493,17 +1433,16 @@ void main() {
                 // (Omarchy's default look: rounding = 0, border_size = 2). Rounded windows keep rounding + border.
                 const float rnd = w->presentation().rounding();
                 const int   rad = rnd > 0 ? (int)std::round((rnd + border) * scale) : 0;
-                obox.push_back(outline);
-                orad.push_back(rad);
                 if (outline.w >= 1 && outline.h >= 1)
                     layers[g].outlines.push_back({(float)outline.x, (float)outline.y, (float)outline.w, (float)outline.h, (float)rad, (float)w->presentation().roundingPower()});
             }
-            auto snap      = ensureFB(layers[g].fb, M, "spacecube layer");
-            // 0. the windows alone, transparent around them
+            auto snap = ensureFB(layers[g].fb, M, f, "spacecube layer");
+            // the windows alone with their own Hyprland opacity, transparent around them
             if (!g_pHyprRenderer->beginFullFakeRender(M, fake, snap)) {
                 ok = false;
                 continue;
             }
+            clearStencil(snap);
             CTX().m_renderingSnapshot = true;
             g_pHyprRenderer->draw(CTX(), CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)}, fake);
             g_pHyprRenderer->startRenderPass(CTX());
@@ -1511,43 +1450,11 @@ void main() {
                 emitWinStage(RENDER_PRE_WINDOWS);
             drawLayer(g, gw);
             g_pHyprRenderer->endRender();
+            glStencilMask(0xFF);
             CTX().m_renderingSnapshot = false;
-            if (!bg)
-                continue;
-            // 1. the same windows over the wallpaper (their blur samples the right pixels)
-            auto glass = ensureFB(f.glass, M, "spacecube glass");
-            if (!g_pHyprRenderer->beginFullFakeRender(M, fake, glass)) {
-                ok = false;
-                continue;
-            }
-            g_pHyprRenderer->draw(CTX(), CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)}, fake);
-            g_pHyprRenderer->startRenderPass(CTX());
-            g_pHyprRenderer->draw(CTX(), CTexPassElement::SRenderData{.tex = bg, .box = monbox}, fake);
-            drawLayer(g, gw);
-            g_pHyprRenderer->endRender();
-            // 2. their rounded outlines
-            auto matte = ensureFB(f.matte, M, "spacecube matte");
-            if (!g_pHyprRenderer->beginFullFakeRender(M, fake, matte)) {
-                ok = false;
-                continue;
-            }
-            g_pHyprRenderer->draw(CTX(), CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)}, fake);
-            g_pHyprRenderer->startRenderPass(CTX());
-            for (size_t i = 0; i < gw.size(); ++i) {
-                if (obox[i].w < 1 || obox[i].h < 1)
-                    continue;
-                g_pHyprRenderer->draw(CTX(), CRectPassElement::SRectData{.box = obox[i], .color = CHyprColor(1, 1, 1, 1), .round = orad[i], .roundingPower = gw[i]->presentation().roundingPower()}, fake);
-            }
-            g_pHyprRenderer->endRender();
-            // 3. inside the outlines, where the windows drew, the glass replaces the plain windows
-            auto comp = ensureFB(f.comp, M, "spacecube layer");
-            if (composeLayer(M, snap, glass, matte, comp))
-                std::swap(layers[g].fb, f.comp);
-            else
-                ok = false;
         }
 
-        // RENDER_POST_WINDOWS (see emitWinStage above): drawn over the composed top layer, as Hyprland draws it over
+        // RENDER_POST_WINDOWS (see emitWinStage above): drawn over the top layer, as Hyprland draws it over
         // the windows
         {
             const bool fresh = layers.empty() || !layers.back().fb;
@@ -1556,8 +1463,9 @@ void main() {
                 layers[0].frac = 1.f;
                 layers[0].outlines.clear();
             }
-            auto top = fresh ? ensureFB(layers.back().fb, M, "spacecube layer") : layers.back().fb;
+            auto top = fresh ? ensureFB(layers.back().fb, M, f, "spacecube layer") : layers.back().fb;
             if (g_pHyprRenderer->beginFullFakeRender(M, fake, top)) {
+                clearStencil(top);
                 if (fresh)
                     g_pHyprRenderer->draw(CTX(), CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)}, fake);
                 g_pHyprRenderer->startRenderPass(CTX());
@@ -1566,6 +1474,7 @@ void main() {
                 emitWinStage(RENDER_POST_WINDOWS);
                 const bool drawn = !CTX().m_pass.empty();
                 g_pHyprRenderer->endRender();
+                glStencilMask(0xFF);
                 if (fresh && !drawn && keys.empty())
                     layers.clear();
             } else {
@@ -1693,21 +1602,22 @@ void main() {
 
     // The pass behind the ring: blurred (or flat) wallpaper at backdrop_brightness, then the ring element is added.
     void renderBackdrop(PHLMONITOR M, SFaces& f, const Time::steady_tp& now) {
-        auto    fb = ensureFB(f.backdrop, M, "spacecube backdrop");
+        auto    fb = ensureFB(f.backdrop, M, f, "spacecube backdrop");
         CRegion fake{0, 0, (int)M->m_transformedSize.x, (int)M->m_transformedSize.y};
         if (!g_pHyprRenderer->beginFullFakeRender(M, fake, fb))
             return;
+        clearStencil(fb);
         g_inFace = true;
         const auto pc = Opts::get().panel_color; // also the panels' ground under the wallpaper
         g_pHyprRenderer->draw(CTX(), CClearPassElement::SClearData{CHyprColor(((pc >> 16) & 255) / 255.f, ((pc >> 8) & 255) / 255.f, (pc & 255) / 255.f, 1)});
         g_pHyprRenderer->startRenderPass(CTX());
         wallpaperLayers(M, now);
         g_pHyprRenderer->endRender();
+        glStencilMask(0xFF);
         g_inFace        = false;
         f.backdropValid = true;
         f.blurred       = false;
         blurBackdrop(M, f); // always blurred (backdrop_blur is a fixed sigma, no wallpaper_blur option)
-        f.wallGen++;
     }
 
     // the frame rule of afterFrame (the frame-timer fallback is gone, renderMonitor is required): a cube whose state changed since the last look wants
@@ -1814,7 +1724,7 @@ void main() {
         auto* c = cubeFor(M, false);
         // no cube on screen: nothing is recorded, so nothing cached stays valid.
         // and nothing is kept either: the first frame after the cube closed on this monitor
-        // frees ALL its per-face pictures (every face layer, the glass / matte / comp scratch, the backdrop and the
+        // frees ALL its per-face pictures (every face layer, the backdrop, stencil and the
         // blur textures; no threshold), exactly as for a monitor that went away. The next open draws every face
         // anew (backdrop first, then each face: no entry = no cached key). Measured: 64 faces kept ~330 MiB
         // of VRAM after closing.
@@ -1860,9 +1770,7 @@ void main() {
         }
         // a face that left the screen was not followed: drawn fresh when it comes back
         std::erase_if(f.key, [&](auto const& e) { return std::find(need.begin(), need.end(), c->faceOf(e.first) - 1) == need.end(); });
-        // the backdrop a face's glass was drawn over: its texture and, as it is redrawn in place, its generation
-        const uint64_t bdGen = f.backdropValid && f.backdrop && f.backdrop->getTexture() ? ((uint64_t)f.backdrop->getTexture()->m_texID ^ (f.wallGen * 0xD6E8FEB86659FD93ull)) : 0;
-        const uint64_t extra = bdGen ^ (g_cfgGen * 0x9E3779B97F4A7C15ull);
+        const uint64_t extra = g_cfgGen * 0x9E3779B97F4A7C15ull;
         for (int i : need) {
             const int64_t id = c->wsOf(i + 1); // this monitor's workspace for face i (or a guest)
             auto W = Hypr::wsFind(id);
@@ -2194,7 +2102,7 @@ namespace SpaceCube::Draw {
         for (auto& [k, f] : g_faces)
             freeBlur(f);
         g_faces.clear();
-        for (GLuint* p : {&g_prog, &g_bprog, &g_cprog})
+        for (GLuint* p : {&g_prog, &g_bprog})
             if (*p)
                 glDeleteProgram(std::exchange(*p, 0));
         if (g_vbo)

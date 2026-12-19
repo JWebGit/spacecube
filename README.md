@@ -12,7 +12,7 @@ The behaviour in detail is in [docs/BEHAVIOUR.md](docs/BEHAVIOUR.md).
 
 ![SpaceCube demo: workspace changes turn the cube, then an Alt+drag spins it with a slight tilt while the video keeps playing on its face](docs/demo.webp)
 
-Version `1.0.2`.
+Version `1.0.3`.
 
 ## In short
 - Any workspace change, whatever caused it (a bind, a script, `hyprctl`, a program), opens the cube and
@@ -109,7 +109,7 @@ to your new Hyprland version yet, the build fails and the cube stays off; stay o
 
 | Hyprland | SpaceCube |
 |---|---|
-| 0.57.2 | tag `v1.0.2` (commit pinned in `hyprpm.toml` at release) |
+| 0.57.2 | tag `v1.0.3` (commit pinned in `hyprpm.toml` at release) |
 
 ## Update
 

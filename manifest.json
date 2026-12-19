@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.jwebgit.spacecube",
   "name": "SpaceCube",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "author": "Jakob Widmann",
   "license": "BSD-3-Clause",
   "homepage": "https://github.com/JWebGit/spacecube",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+- Offscreen face and backdrop buffers now attach a per-monitor stencil buffer (cleared per pass with write mask restored), so desktop layers and widgets using `blur` + `ignore_alpha` no longer leave a faint rectangular blur box on cube faces.
+- Translucent windows on cube faces now render directly with their own Hyprland opacity so rear cube faces show through cleanly while rotating; desktop window blur returns as soon as the cube closes. Removes 3 offscreen passes and 3 scratch framebuffers per monitor.
+
 ## 1.0.2
 - Windows with square corners (`rounding = 0`, Omarchy's default) keep square border corners on the cube instead of a small curved notch.
 - Safety: the plugin stays off with a clear message when Hyprland does not use its OpenGL renderer; a scroll value that is not a number is ignored; a screen without a size yet is drawn normally, without the cube; with two keyboards, a modifier handed back to Hyprland is recorded for the keyboard that holds it; a carried window no longer leaves an empty workspace behind when the focus jumps to another screen.
