@@ -6,7 +6,7 @@ commit_pins = [
 ]
 
 [spacecube]
-version = "1.0.3"
+version = "1.0.4"
 description = "SpaceCube: a desktop-cube workspace switcher for Hyprland 0.57 (Alt+drag, Alt+number, Alt+wheel, live faces)"
 authors = ["Jakob Widmann"]
 output = "spacecube.so"

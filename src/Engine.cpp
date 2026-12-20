@@ -215,13 +215,9 @@ namespace SpaceCube {
             else
                 m_zoom = std::sin(M_PI * tc);
             m_tilt = m_aTiltFrom * (1 - eo);
-        } else if (m_aKind == SETTLE) {
-            m_pos  = m_aFrom + (m_aTo - m_aFrom) * (m_aInOut ? easeIO(tc) : eo);
-            m_zoom = m_aZoomFrom * (1 - eo);
-            m_tilt = m_aTiltFrom * (1 - eo);
-        } else {
+        } else { // SETTLE and LANDSEG share the landing curves: pos and tilt easeOut, zoom easeIO
             m_pos = m_aFrom + (m_aTo - m_aFrom) * eo;
-            if (m_lsTurn) { // the rotation goes on on the turn's curve and clock; only the zoom-out is new
+            if (m_aKind == LANDSEG && m_lsTurn) { // the rotation goes on on the turn's curve and clock; only the landing zoom-in is new
                 const double tt = clamp((m_aT0 + tc * m_aDur - m_lsT0) / m_lsDur, 0, 1);
                 m_pos           = m_lsFrom + (m_aTo - m_lsFrom) * (m_lsEaseOut ? easeOutQuad(tt) : easeIO(tt));
             }
@@ -270,11 +266,12 @@ namespace SpaceCube {
         m_pace = 0;
         m_aT0 += clamp((t - m_paceT) - m_paceMs, -m_paceMs, 2 * m_paceMs);
     }
-    void CEngine::startSettle(double toPos, bool inOut, double minDur) {
-        m_aKind = SETTLE, m_aInOut = inOut;
+    void CEngine::startSettle(double toPos, double minDur) {
+        m_aKind = SETTLE;
         m_aZoomFrom = clamp(m_zoom, 0, 1), m_aTiltFrom = m_tilt, m_aFrom = m_pos, m_aTo = toPos;
         // No artificial wait after a mouse release: the snap takes as long as a turn of that distance
-        // (turnDuration: 0.5-0.75 x duration_ms for the up to half a face a snap can be), not a full duration_ms; the zoom-out runs on the
+        // (turnDuration: 0.5-0.75 x duration_ms for the up to half a face a snap normally is; longer when the nearest
+        // face is refused, e.g. shown on another monitor, and the snap goes on to the next free face), not a full duration_ms; the landing zoom-in runs on the
         // same clock (simultaneous, as before). A running jump's remaining time is still never cut short.
         m_aDur    = std::max({1.0, turnDuration(std::abs(toPos - m_pos)), minDur});
         m_aT0     = H.now();
@@ -584,13 +581,11 @@ namespace SpaceCube {
             return;
         m_heldButton = false;
         double aim = m_pos, remaining = 0;
-        bool   inOut = false;
         if (m_jActive) {
             const double ts = (H.now() - m_jT0) / m_jDur;
             if (ts < 1) {
                 aim       = m_jTo - (m_dragDx - m_jDx0) / pxPerFace();
                 remaining = (1 - ts) * m_jDur;
-                inOut     = ts < 0.5;
             }
             m_jActive = false;
         }
@@ -607,7 +602,7 @@ namespace SpaceCube {
                 break;
         }
         if (!m_keyFaces.empty()) {
-            m_aKind = SETTLE, m_aInOut = false;
+            m_aKind = SETTLE;
             m_aFrom = m_pos, m_aTo = target, m_aZoomFrom = m_zoom, m_aTiltFrom = m_tilt;
             m_aDur = std::max(1.0, O.duration_ms);
             m_aT0  = H.now();
@@ -617,7 +612,7 @@ namespace SpaceCube {
         }
         if (!setFront((int)luaMod(target, m_n) + 1, true)) // refused: settle onto the face really shown
             target = nearestPos(m_frontWs - 1, m_pos);
-        startSettle(target, inOut, remaining);
+        startSettle(target, remaining);
     }
 
     // ---- entries

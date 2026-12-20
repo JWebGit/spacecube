@@ -98,7 +98,7 @@ namespace SpaceCube {
         int    m_knownWs = -1, m_frontWs = -1;
         eKind  m_aKind = TURN;
         double m_aFrom = 0, m_aTo = 0, m_aDur = 1, m_aT0 = 0, m_aZoomFrom = 0, m_aTiltFrom = 0;
-        bool   m_aEaseOut = false, m_aInOut = false;
+        bool   m_aEaseOut = false;
         double m_lsFrom = 0, m_lsT0 = 0, m_lsDur = 1; // a landing from a held turn keeps the turn's own clock
         bool   m_lsTurn = false, m_lsEaseOut = false;
         std::vector<int>                 m_heldKeys; // a set (few entries)
@@ -135,7 +135,7 @@ namespace SpaceCube {
         void   evalNow();                        // evalAnim at the current clock (not the last frame)
         void   startTurn(double toPos, bool fresh); // zoom-out + turn to toPos (fresh = from rest)
         void   paceBeat();                       // keep turn timing aligned with the monitor refresh
-        void   startSettle(double toPos, bool inOut, double minDur); // settle onto a face after a drag / jump
+        void   startSettle(double toPos, double minDur); // settle onto a face after a drag / jump
         void   startLandSeg();                   // start the land zoom-in from wherever we are
         void   keyHolds(int key, int ws);        // record a held navigating key as a steer source
         void   captureKeyHolds();                // after an open or switch, record every still-down face key at its own face

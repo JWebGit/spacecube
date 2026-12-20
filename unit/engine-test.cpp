@@ -123,7 +123,7 @@ static void specChecks() {
     CHECK(!e.active(), "landed after 650 ms: {}", e.state());
     CHECK(d.log.back() == "close M 2", "{}", d.log.back());
     CHECK(std::abs(e.pos() - 1) < 1e-9, "pos {}", e.pos());
-    // a held number -> rests at zoom 1, lands on its release (land segment, >= duration / 2); held = heldFaceKeys at its own face
+    // a held number -> rests at zoom 1, lands on its release (land segment, 250 ms); held = heldFaceKeys at its own face
     h.heldKeys = {{40, 3}};
     d.active["M"] = 3;
     e.workspaceActive(3, false);
@@ -372,7 +372,7 @@ static void specWheelUnlimited() {
     // (easeOut start = 2 x average over duration_max_ms)
     const double ring = 4, vPeak = 2 * ring / std::max(o.duration_max_ms, o.duration_ms);
     double       travAtLast = 0;
-    // U1: 17 fast notches -> exactly +17 faces, forward only, ws = 1 + 17 mod 4
+    // U1: 17 fast notches -> ws = 1 + 17 mod 4, forward only, stops on first arrival (<= one ring after last notch)
     d.active["M"] = 1; e.workspaceActive(1, false); settle(4000);
     reset();
     const int w0 = ws();
@@ -382,7 +382,7 @@ static void specWheelUnlimited() {
           "U1 17 notches: every notch counts (ws {} want {}), forward only (back {}), stops the first time: {:.2f} faces after the last notch (<= {})",
           ws(), (int)luaMod(w0 - 1 + 17, 4) + 1, backward, trav - travAtLast, ring);
     CHECK(vmax <= vPeak * 1.05, "U1 no catch-up speedup: vmax {:.5f} faces/ms <= {:.5f}", vmax, vPeak);
-    // U2: 40 notches (10 laps) -> exactly +40, never faster than the longest absolute turn
+    // U2: 40 notches (10 laps of notches) -> ws = 1 + 40 mod 4, forward only, stops on first arrival, never faster than the longest absolute turn
     reset();
     const int w2 = ws();
     for (int i = 0; i < 40; ++i) { rel(+1); travAtLast = trav; run(15); }
@@ -608,6 +608,191 @@ static void specRegressions() {
         CHECK(e.pos() < -0.01, "S2: backward wheel skipping face 4 turns backward (pos {:.4f} < -0.01)", e.pos());
         run(2000);
         CHECK(!e.active() && (int)luaMod(luaRound(e.pos()), 4) + 1 == 3, "S2: lands on face 3: {}", e.state());
+    });
+
+    // ---------------------------------------------------------------- drag landing duration & curves
+    // 1. Still drag release (d = 0) takes turnDuration(0) = 325 ms, and scales with duration_ms (180 -> 90 ms)
+    rig([](SDesk& d, SFakeHost&, CEngine& e, auto& run) {
+        d.btns = 1;
+        e.beginDrag();
+        run(400);
+        d.btns = 0;
+        const double t0 = d.t;
+        e.endDrag();
+        d.t = t0 + 324.0;
+        e.frame();
+        CHECK(e.active(), "drag land d=0: still active at 324 ms: {}", e.state());
+        d.t = t0 + 326.0;
+        e.frame();
+        CHECK(!e.active(), "drag land d=0: landed by 326 ms (turnDuration(0) = 325 ms): {}", e.state());
+    });
+    { // duration_ms = 180: turnDuration(0) = 90 ms
+        SDesk       d;
+        SFakeHost   h(d);
+        SMotionOpts o;
+        o.duration_ms = 180;
+        CEngine e("M", h, o);
+        h.onOwnSwitch = [&](int ws) { e.workspaceActive(ws, true); };
+        e.workspaceActive(1, false);
+        d.btns = 1;
+        e.beginDrag();
+        for (int i = 0; i < 20; ++i) {
+            d.t += 16.0;
+            e.frame();
+        }
+        d.btns = 0;
+        const double t0 = d.t;
+        e.endDrag();
+        d.t = t0 + 89.0;
+        e.frame();
+        CHECK(e.active(), "drag land duration_ms=180: still active at 89 ms: {}", e.state());
+        d.t = t0 + 91.0;
+        e.frame();
+        CHECK(!e.active(), "drag land duration_ms=180: landed by 91 ms (turnDuration(0) = 90 ms): {}", e.state());
+    }
+    // 2. 0.5-face drag snap takes turnDuration(0.5) = 487.5 ms (at duration_ms = 650)
+    rig([](SDesk& d, SFakeHost&, CEngine& e, auto& run) {
+        d.btns = 1;
+        e.beginDrag();
+        run(400);
+        e.dragTo(-250, 0); // pos = 0.5 -> luaRound(0.5) = 1.0, d = 0.5 -> turnDuration(0.5) = 487.5 ms
+        d.btns = 0;
+        const double t0 = d.t;
+        e.endDrag();
+        d.t = t0 + 487.0;
+        e.frame();
+        CHECK(e.active(), "drag land 0.5-face snap: still active at 487 ms: {}", e.state());
+        d.t = t0 + 489.0;
+        e.frame();
+        CHECK(!e.active() && d.active["M"] == 2, "drag land 0.5-face snap: landed on ws 2 by 489 ms (487.5 ms): {}", e.state());
+    });
+    // 3. >1-face refused-face / multi-monitor fallback uses turnDuration(d) (does not slam into 250 ms)
+    rig([](SDesk& d, SFakeHost&, CEngine& e, auto& run) {
+        d.used        = {1, 6}; // explicit 6-face ring (hi=6, not full -> ring=6, longest=3)
+        d.otherMon[2] = "N";    // ws 2 (pos 1) on another monitor
+        d.otherMon[3] = "N";    // ws 3 (pos 2) on another monitor
+        d.otherMon[4] = "N";    // ws 4 (pos 3) on another monitor
+        d.btns        = 1;
+        e.beginDrag();
+        run(400);
+        CHECK(e.ring() == 6, "drag land >1-face fallback: 6-face ring established (got {})", e.ring());
+        e.dragTo(-700, 0); // pos = 1.4, luaRound=1 (ws 2 blocked), k=1 tries 2 (ws 3 blocked) then 0 (ws 1 free): d = 1.4 -> turnDuration(1.4) = 814.49 ms
+        d.btns = 0;
+        const double t0 = d.t;
+        e.endDrag();
+        d.t = t0 + 813.0;
+        e.frame();
+        CHECK(e.active(), "drag land >1-face fallback: still active at 813 ms (turnDuration ~814.49 ms): {}", e.state());
+        d.t = t0 + 816.0;
+        e.frame();
+        CHECK(!e.active() && d.active["M"] == 1, "drag land >1-face fallback: landed on ws 1 by 816 ms: {}", e.state());
+    });
+    // 4. In-drag wheel/number jump: settle lasts max(turnDuration(d), remaining jump time), never cut short.
+    // The remaining jump time must WIN here: a same-direction (easeOutQuad) 2-face jump of ~1200 ms, released halfway:
+    // pos = 2 x easeOutQuad(0.5) = 1.5, d = 0.5 -> turnDuration(0.5) = 487.5 ms < remaining ~600 ms
+    rig([](SDesk& d, SFakeHost&, CEngine& e, auto& run) {
+        d.btns = 1;
+        e.beginDrag();
+        run(400);
+        d.active["M"] = 2;
+        e.workspaceActive(2, false); // 1-face jump starts (easeIO): it gives the next jump its direction
+        d.t += 1.0;
+        e.frame(); // pos ~ 4 x (1/650)^3, about 0
+        d.active["M"] = 3;
+        e.workspaceActive(3, false); // same direction -> easeOutQuad, m_jDur = turnDuration(~2) = ~1200 ms
+        const double jT0 = d.t;
+        d.t = jT0 + 600.0; // ts ~ 0.5: pos ~ 1.5, remaining ~ 600 ms
+        e.frame();
+        d.btns = 0;
+        const double t0 = d.t;
+        e.endDrag();
+        d.t = t0 + 590.0;
+        e.frame();
+        CHECK(e.active(), "drag land in-drag jump: still active at 590 ms (remaining ~600 ms beats turnDuration 487.5 ms): {}", e.state());
+        d.t = t0 + 602.0;
+        e.frame();
+        CHECK(!e.active() && d.active["M"] == 3, "drag land in-drag jump: landed on ws 3 by 602 ms: {}", e.state());
+    });
+    // 5. Mid-settle pos (easeOut), zoom (easeIO), and tilt (easeOut) curves match unified landing curves
+    {
+        SDesk       d;
+        SFakeHost   h(d);
+        SMotionOpts o;
+        CEngine     e("M", h, o);
+        h.onOwnSwitch = [&](int ws) { e.workspaceActive(ws, true); };
+        e.workspaceActive(1, false);
+        d.btns = 1;
+        e.beginDrag();
+        for (int i = 0; i < 50; ++i) { // 800 ms: drag zoom reaches full 1.0
+            d.t += 16.0;
+            e.frame();
+        }
+        e.dragTo(-150, 100); // pos = 0.3 (d = 0.3 -> turnDuration(0.3) = 422.5 ms), tilt = 10.0, zoom = 1.0
+        d.btns = 0;
+        e.endDrag();
+        d.log.clear();
+        d.t += 84.5; // t = 84.5 / 422.5 = 0.2: easeOut(0.2) = 0.488, easeIO(0.2) = 0.032
+        e.frame();
+        double sp = -1, st = -1, sz = -1;
+        for (auto it = d.log.rbegin(); it != d.log.rend(); ++it) {
+            if (it->rfind("set M ", 0) == 0) {
+                std::sscanf(it->c_str(), "set M %lf %lf %lf", &sp, &st, &sz);
+                break;
+            }
+        }
+        const double expPos  = 0.3 * (1.0 - 0.488);
+        const double expTilt = 10.0 * (1.0 - 0.488);
+        const double expZoom = 1.0 * (1.0 - 0.032);
+        CHECK(std::abs(sp - expPos) < 1e-4, "drag land curve pos (easeOut at t=0.2): got {:.6f}, want {:.6f}", sp, expPos);
+        CHECK(std::abs(st - expTilt) < 1e-4, "drag land curve tilt (easeOut at t=0.2): got {:.6f}, want {:.6f}", st, expTilt);
+        CHECK(std::abs(sz - expZoom) < 1e-4, "drag land curve zoom (easeIO at t=0.2): got {:.6f}, want {:.6f}", sz, expZoom);
+    }
+    // 6. Key-release landing (LANDSEG) zooms in on the same easeIO curve as SETTLE: 250 ms, at t = 0.2 zoom = 1 - 0.032
+    rig([](SDesk& d, SFakeHost& h, CEngine& e, auto& run) {
+        h.heldKeys = {{40, 3}}, d.active["M"] = 3;
+        e.workspaceActive(3, false); // 3 held: turn there, zoomed out, at rest
+        run(1500);
+        h.heldKeys = {};
+        e.keyReleased(40); // LANDSEG from rest: zoomFrom = 1, kLandMs = 250
+        d.log.clear();
+        d.t += 50.0; // t = 50 / 250 = 0.2
+        e.frame();
+        double sp = -1, st = -1, sz = -1;
+        for (auto it = d.log.rbegin(); it != d.log.rend(); ++it) {
+            if (it->rfind("set M ", 0) == 0) {
+                std::sscanf(it->c_str(), "set M %lf %lf %lf", &sp, &st, &sz);
+                break;
+            }
+        }
+        CHECK(std::abs(sz - (1.0 - 0.032)) < 1e-4, "key land curve zoom (easeIO at t=0.2): got {:.6f}, want {:.6f}", sz, 1.0 - 0.032);
+    });
+    // 7. A drag landing (SETTLE) after a turn-carrying key landing (m_lsTurn stays set) runs on its own pos curve, not the stale m_lsFrom/m_lsT0
+    rig([](SDesk& d, SFakeHost& h, CEngine& e, auto& run) {
+        auto lastPos = [&] { double p = -1, t, z; for (auto it = d.log.rbegin(); it != d.log.rend(); ++it) if (it->rfind("set M ", 0) == 0 && std::sscanf(it->c_str(), "set M %lf %lf %lf", &p, &t, &z) == 3) break; return p; };
+        h.heldKeys = {{40, 2}}, d.active["M"] = 2;
+        e.workspaceActive(2, false); // 1 -> 2 turn, 650 ms
+        run(600);
+        CHECK(e.mode() == CEngine::ANIM, "settle after turn landing: turn still running at 600 ms: {}", e.state());
+        h.heldKeys = {};
+        e.keyReleased(40); // released at 600 of 650 ms: LANDSEG with m_lsTurn = true
+        run(100);
+        CHECK(e.active(), "settle after turn landing: still landing 100 ms later: {}", e.state());
+        run(1400);
+        d.btns = 1;
+        e.beginDrag();
+        run(800);
+        e.dragTo(-150, 100);
+        e.frame();
+        const double p0 = lastPos();
+        d.btns = 0;
+        e.endDrag(); // SETTLE, 422.5 ms
+        d.log.clear();
+        d.t += 84.5; // t = 0.2: easeOut = 0.488
+        e.frame();
+        const double pm = lastPos();
+        run(1500);
+        const double p1 = lastPos(), exp = p0 + (p1 - p0) * 0.488;
+        CHECK(std::abs(pm - exp) < 1e-3 && std::abs(p1 - p0) > 0.1, "settle after turn landing: pos {:.6f}, want {:.6f} (from {:.6f} to {:.6f})", pm, exp, p0, p1);
     });
 }
 

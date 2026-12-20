@@ -51,7 +51,7 @@ only six options exist (see the README). "Alt" below means the entry modifier `m
 - When the cube opens any other way while a face key is held (for example a program changes the workspace), it
   turns to that key's face at once.
 - Any workspace change on the same screen not made by the cube while a face key is held: the held key takes over again.
-- The cube lands once nothing is held and the target is reached. Landing takes 250 ms.
+- The cube lands once nothing is held and the target is reached. Landing from a held key takes 250 ms; releasing a drag settles over the snap's turn duration.
 - Unplugging the keyboard does not close the cube while the left button is held; keys of an unplugged
   keyboard no longer count as held.
 - A mouse unplugged while it holds the drag button lets go of it, as if released: the cube lands and the pointer

@@ -1,8 +1,8 @@
 // SpaceCube rendering. BSD-3-Clause.
 // While a cube is visible on a monitor:
 //  * render.pre: every face that faces the camera is rendered offscreen with Hyprland's own
-//    background / layer / window rendering (so borders, rounding, opacity, shadows and blur are exactly
-//    Hyprland's), with that face's workspace temporarily made the monitor's visible one.
+//    background / layer / window rendering (so borders, rounding, opacity, shadows and layer blur are
+//    Hyprland's; desktop window blur returns on close), with that face's workspace temporarily made the monitor's visible one.
 //  * Hyprland's main pass for the monitor is replaced (hook on renderAllClientsForWorkspace) by:
 //    blurred wallpaper backdrop -> the ring (one custom GL pass element) -> visible special workspace
 //    -> top/overlay layers and popups (bar, dock, notifications stay flat in front).
@@ -1654,7 +1654,7 @@ void main() {
         // frame start for the motion engines first (Glue::frameStart): what they write now is this
         // frame's state.
         // WHY only while the state moves: a writer's frame start exists to advance a motion; a cube held
-        // still (or at rest) has nothing to advance, and calling Lua there every frame - a window animating on a
+        // still (or at rest) has nothing to advance, and calling frameStart there every frame - a window animating on a
         // face makes 60 frames a second - is pure cost. It fires for the frame after a write made outside a frame
         // start (an event started or changed a motion: the switch, a key release, a drag step, a lock landing; the
         // switch's frame is how a turn starts without a native one-frame flash), and while the frame-start

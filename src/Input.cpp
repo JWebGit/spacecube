@@ -1384,7 +1384,7 @@ namespace {
         }
     }
 
-    // A configured face key (default 1..0): on an open cube, bare or with the grab mod; on a
+    // A configured face key (default 1..0): on an open cube, with any modifiers; on a
     // closed cube, only with the grab mod when entry is on. Take Number steering and switch
     // (or sameSwitch when already on that workspace). Returns true if the event was consumed.
     // evdev is the raw keycode; evdev8 is evdev+8.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+- Releasing a drag now zooms back to the desktop with the same ease-in-out curve as the number-key landing, so the sluggish zoom tail at the end of a drag landing is gone. Drag landing timing is unchanged from 1.0.3.
+- Simpler landing code: the separate special-case curve for drag landing was removed.
+- New unit tests cover drag landing timing, how the zoom curve behaves during landing, and a regression check for leftover turn state from a number-key release.
+
 ## 1.0.3
 - Offscreen face and backdrop buffers now attach a per-monitor stencil buffer (cleared per pass with write mask restored), so desktop layers and widgets using `blur` + `ignore_alpha` no longer leave a faint rectangular blur box on cube faces.
 - Translucent windows on cube faces now render directly with their own Hyprland opacity so rear cube faces show through cleanly while rotating; desktop window blur returns as soon as the cube closes. Removes 3 offscreen passes and 3 scratch framebuffers per monitor.
