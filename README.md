@@ -8,9 +8,9 @@ A desktop-cube workspace switcher plugin for Hyprland 0.57 (Lua config) on Omarc
 The cube's faces are your workspaces, drawn live, and the real workspace always follows the front face.
 The behaviour in detail is in [docs/BEHAVIOUR.md](docs/BEHAVIOUR.md).
 
-![SpaceCube turning between two workspaces: a video playing on one face, code and a spectrum on the next, in front of the nebula wallpaper](preview.png)
+![SpaceCube animated 3D desktop cube turning through live-rendered workspaces](preview.gif)
 
-![SpaceCube demo: workspace changes turn the cube, then an Alt+drag spins it with a slight tilt while the video keeps playing on its face](docs/demo.webp)
+![SpaceCube 3D desktop cube overview showing live-rendered workspaces and controls](preview.png)
 
 Version `1.0.4`.
 
@@ -22,6 +22,7 @@ Version `1.0.4`.
   wheel (one notch = one face), and `pass_keys` (Alt+Tab by default). Everything else on that screen is blocked.
 - The cube stays open while a face key or a drag button is held, or while the wheel is turning, and
   lands once nothing is held and it reached its target.
+- Drag a window or file while switching workspaces to carry it onto the target face.
 - One cube per screen. The mouse works on the screen under the pointer, the keyboard on the screen with the focus.
 
 ## Requirements
